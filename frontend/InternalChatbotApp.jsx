@@ -4,10 +4,20 @@ import {
   Plus, Send, FileText, Search, Bot, Lock, Menu, X, Download, 
   ChevronDown, Globe, Server, HardDrive, UserPlus, Users, 
   LogOut, Mail, Building, Trash2, CheckCircle, AlertCircle,
-  Calendar as CalendarIcon, Clock, CheckSquare, Edit3, CheckCircle2, AlertTriangle
+  Calendar as CalendarIcon, Clock, CheckSquare, Edit3, CheckCircle2, AlertTriangle,
+  Bell, Check
 } from 'lucide-react';
 
-const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+const API_BASE_URL = import.meta.env.VITE_API_URL || `${window.location.protocol}//${window.location.hostname}:8001`;
+
+const apiFetch = async (url, options = {}) => {
+  const response = await fetch(url, { ...options, credentials: 'include' });
+  const endpoint = String(url);
+  if (response.status === 401 && !endpoint.includes('/api/login') && !endpoint.includes('/api/session')) {
+    window.dispatchEvent(new Event('corpai-session-expired'));
+  }
+  return response;
+};
 
 const normalizeBrandingImageUrl = (url = '') => {
   if (!url) return '';
@@ -121,6 +131,14 @@ const TRANSLATIONS = {
     mtgEndInput: 'Giờ kết thúc',
     mtgLeadInput: 'Người chủ trì (Lead)',
     mtgSecretaryInput: 'Thư ký biên bản',
+    mtgAttendeeRoleFilter: 'Lọc theo vai trò',
+    mtgAllRoles: 'Tất cả vai trò',
+    mtgUnassignedRole: 'Chưa phân vai trò',
+    mtgAttendees: 'Người tham dự',
+    mtgSelectFiltered: 'Chọn tất cả đang hiển thị',
+    mtgClearAttendees: 'Bỏ chọn',
+    mtgNoAttendees: 'Không có nhân viên trong vai trò này',
+    mtgSelected: 'đã chọn',
     btnConfirmMeeting: 'Xác nhận Lên lịch Cuộc họp',
     trackingTitle: 'Bảng Điểm danh Nhân viên (Tích ô để chuyển trạng thái)',
     presentCount: 'Có mặt:',
@@ -141,7 +159,9 @@ const TRANSLATIONS = {
     searchContactPlaceholder: 'Tra cứu theo Tên, Email, Mã NV hoặc Phòng ban...',
     colEmail: 'Địa chỉ Email',
     colDepartment: 'Phòng ban',
-    colPosition: 'Chức vụ'
+    colPosition: 'Chức vụ',
+    deleteReadNotification: 'Xóa thông báo đã đọc',
+    notificationDeleteError: 'Không thể xóa thông báo.'
   },
   en: {
     appTitle: 'CorpAI Hub',
@@ -218,6 +238,14 @@ const TRANSLATIONS = {
     mtgEndInput: 'End Time',
     mtgLeadInput: 'Meeting Lead',
     mtgSecretaryInput: 'Secretary',
+    mtgAttendeeRoleFilter: 'Filter by role',
+    mtgAllRoles: 'All roles',
+    mtgUnassignedRole: 'Unassigned',
+    mtgAttendees: 'Attendees',
+    mtgSelectFiltered: 'Select all shown',
+    mtgClearAttendees: 'Clear selection',
+    mtgNoAttendees: 'No employees in this role',
+    mtgSelected: 'selected',
     btnConfirmMeeting: 'Confirm Meeting Schedule',
     trackingTitle: 'Employee Attendance Roster (Toggle Checkbox)',
     presentCount: 'Present:',
@@ -238,7 +266,9 @@ const TRANSLATIONS = {
     searchContactPlaceholder: 'Search by Name, Email, User ID or Dept...',
     colEmail: 'Official Email',
     colDepartment: 'Department',
-    colPosition: 'Position'
+    colPosition: 'Position',
+    deleteReadNotification: 'Delete read notification',
+    notificationDeleteError: 'Unable to delete notification.'
   },
   de: {
     appTitle: 'CorpAI Hub',
@@ -315,6 +345,14 @@ const TRANSLATIONS = {
     mtgEndInput: 'Endzeit',
     mtgLeadInput: 'Leiter',
     mtgSecretaryInput: 'Schriftführer',
+    mtgAttendeeRoleFilter: 'Nach Rolle filtern',
+    mtgAllRoles: 'Alle Rollen',
+    mtgUnassignedRole: 'Nicht zugewiesen',
+    mtgAttendees: 'Teilnehmer',
+    mtgSelectFiltered: 'Alle angezeigten auswählen',
+    mtgClearAttendees: 'Auswahl aufheben',
+    mtgNoAttendees: 'Keine Mitarbeiter in dieser Rolle',
+    mtgSelected: 'ausgewählt',
     btnConfirmMeeting: 'Termin bestätigen',
     trackingTitle: 'Anwesenheitsliste der Mitarbeiter',
     presentCount: 'Anwesend:',
@@ -335,16 +373,11 @@ const TRANSLATIONS = {
     searchContactPlaceholder: 'Suche nach Name, E-Mail, ID...',
     colEmail: 'Offizielle E-Mail',
     colDepartment: 'Abteilung',
-    colPosition: 'Position'
+    colPosition: 'Position',
+    deleteReadNotification: 'Gelesene Benachrichtigung löschen',
+    notificationDeleteError: 'Benachrichtigung konnte nicht gelöscht werden.'
   }
 };
-
-const initialDocuments = [
-  { id: 1, name: 'So_tay_nhan_vien_2026.pdf', type: 'PDF', size: '2.4 MB', tag: 'Chính sách', date: '2026-01-15', access: 'all', allow_download: 'all', chunks: 142, status: 'Ready' },
-  { id: 2, name: 'Sales_Bonus_Structure.xlsx', type: 'Excel', size: '1.1 MB', tag: 'Quy trình', date: '2026-02-10', access: 'sales', allow_download: 'role_based', chunks: 58, status: 'Ready' },
-  { id: 3, name: 'IT_Security_Protocol.docx', type: 'Word', size: '850 KB', tag: 'Bảo mật', date: '2026-03-05', access: 'it', allow_download: 'role_based', chunks: 94, status: 'Ready' },
-  { id: 4, name: 'Board_MA_Plan_2026.pdf', type: 'PDF', size: '5.6 MB', tag: 'Dự án', date: '2026-03-20', access: 'admin', allow_download: 'admin_only', chunks: 310, status: 'Ready' }
-];
 
 export default function InternalChatbotApp() {
   const [lang, setLang] = useState('vi'); // 'vi' | 'en' | 'de'
@@ -358,15 +391,13 @@ export default function InternalChatbotApp() {
     rightSidebarColor: '#ffffff'
   });
 
-  const [unreadNotifs, setUnreadNotifs] = useState({
-    tasks: true,
-    meetings: true,
-    docs: false
-  });
+  const [notifications, setNotifications] = useState([]);
+  const [notificationError, setNotificationError] = useState('');
+  const [isNotificationSidebarOpen, setIsNotificationSidebarOpen] = useState(false);
 
   // 2. Fetch cấu hình cài đặt từ Backend khi vừa mở App
   useEffect(() => {
-    fetch(`${API_BASE_URL}/api/admin/brand-settings`)
+    apiFetch(`${API_BASE_URL}/api/admin/brand-settings`)
       .then(res => res.json())
       .then(data => {
         if (data) {
@@ -384,7 +415,7 @@ export default function InternalChatbotApp() {
 
   const handleSaveBranding = async () => {
     try {
-      const response = await fetch(`${API_BASE_URL}/api/admin/brand-settings`, {
+      const response = await apiFetch(`${API_BASE_URL}/api/admin/brand-settings`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -420,7 +451,7 @@ export default function InternalChatbotApp() {
     formData.append('file', file);
 
     try {
-      const response = await fetch(`${API_BASE_URL}/api/admin/upload-branding-asset`, {
+      const response = await apiFetch(`${API_BASE_URL}/api/admin/upload-branding-asset`, {
         method: 'POST',
         body: formData
       });
@@ -472,7 +503,7 @@ export default function InternalChatbotApp() {
   const [uploadAllowDownload, setUploadAllowDownload] = useState('role_based'); // 'role_based' | 'all' | 'admin_only'
 
   // STATE DANH SÁCH DỮ LIỆU
-  const [documents, setDocuments] = useState(initialDocuments);
+  const [documents, setDocuments] = useState([]);
   const [userList, setUserList] = useState([]);
   const [contacts, setContacts] = useState([]);
   const [contactSearch, setContactSearch] = useState('');
@@ -484,18 +515,23 @@ export default function InternalChatbotApp() {
   const [summaryInput, setSummaryInput] = useState('');
   const [trackingAttendees, setTrackingAttendees] = useState([]);
   const [isSavingAllTracking, setIsSavingAllTracking] = useState(false);
+  const [attendeeRoleFilter, setAttendeeRoleFilter] = useState('all');
 
-  const [currentCalendarDate, setCurrentCalendarDate] = useState(new Date(2026, 9, 1));
+  const today = new Date();
+  const todayDateStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+
+  const [currentCalendarDate, setCurrentCalendarDate] = useState(new Date(today.getFullYear(), today.getMonth(), 1));
   const [showCreateMeetingModal, setShowCreateMeetingModal] = useState(false);
   const [newMeetingForm, setNewMeetingForm] = useState({
     title: '',
-    date: '2026-10-15',
+    date: todayDateStr,
     start_time: '09:00',
     end_time: '10:30',
     location: 'Phòng Họp A - Tầng 3',
     lead: 'Quản trị viên Hệ thống',
     secretary: 'NV001',
-    secretary_name: 'Nguyễn Văn A'
+    secretary_name: 'Nguyễn Văn A',
+    attendees: []
   });
 
   // STATE TASK DASHBOARD
@@ -532,20 +568,90 @@ export default function InternalChatbotApp() {
 
   const messagesEndRef = useRef(null);
   const activeChat = chats.find(c => c.id === activeChatId) || { messages: [] };
+  const activeContacts = contacts.filter(contact => contact.is_active !== false);
+  const visibleAttendeeContacts = activeContacts.filter(contact => {
+    if (attendeeRoleFilter === 'all') return true;
+    if (attendeeRoleFilter === 'unassigned') return !contact.role;
+    return contact.role === attendeeRoleFilter;
+  });
+
+  const clearPrivateAppData = () => {
+    setDocuments([]);
+    setStorageInfo({ vector_db_size: '0 B', uploaded_files_size: '0 B', total_storage_size: '0 B' });
+    setUserList([]);
+    setContacts([]);
+    setMeetings([]);
+    setTasks([]);
+    setNotifications([]);
+    setNotificationError('');
+    setIsNotificationSidebarOpen(false);
+    setChats([{ id: 'chat-1', title: 'Hỏi về ngày nghỉ phép', messages: [] }]);
+    setActiveChatId('chat-1');
+    setSelectedMeeting(null);
+    setShowMeetingModal(false);
+    setShowCreateMeetingModal(false);
+    setShowCreateTaskModal(false);
+    setShowUploadModal(false);
+    setPendingDocChanges({});
+    setCurrentRole('hr');
+  };
 
   useEffect(() => {
-    const savedUser = localStorage.getItem('corpai_user');
-    if (savedUser) {
-      try {
-        const parsed = JSON.parse(savedUser);
-        setUserInfo(parsed);
-        setCurrentRole(parsed.role);
+    let active = true;
+    apiFetch(`${API_BASE_URL}/api/session`)
+      .then(response => {
+        if (!response.ok) throw new Error(`Session validation failed (${response.status})`);
+        return response.json();
+      })
+      .then(data => {
+        if (!active) return;
+        setUserInfo(data.user);
+        setCurrentRole(data.user.role);
         setIsLoggedIn(true);
-      } catch (e) {
+        localStorage.setItem('corpai_user', JSON.stringify(data.user));
+      })
+      .catch(() => {
         localStorage.removeItem('corpai_user');
-      }
-    }
+      });
+    return () => { active = false; };
   }, []);
+
+  useEffect(() => {
+    const handleExpiredSession = () => {
+      localStorage.removeItem('corpai_user');
+      setIsLoggedIn(false);
+      setUserInfo(null);
+      clearPrivateAppData();
+      setView('chat');
+    };
+    window.addEventListener('corpai-session-expired', handleExpiredSession);
+    return () => window.removeEventListener('corpai-session-expired', handleExpiredSession);
+  }, []);
+
+  useEffect(() => {
+    if (!isLoggedIn || !userInfo?.user_id) return undefined;
+
+    const refreshSession = async () => {
+      try {
+        const response = await apiFetch(`${API_BASE_URL}/api/session`);
+        if (response.status === 401) {
+          window.dispatchEvent(new Event('corpai-session-expired'));
+          return;
+        }
+        if (!response.ok) throw new Error(`Session refresh failed (${response.status})`);
+
+        const data = await response.json();
+        setUserInfo(data.user);
+        setCurrentRole(data.user.role);
+        localStorage.setItem('corpai_user', JSON.stringify(data.user));
+      } catch (error) {
+        console.error('Unable to refresh employee session:', error);
+      }
+    };
+
+    const intervalId = window.setInterval(refreshSession, 20000);
+    return () => window.clearInterval(intervalId);
+  }, [isLoggedIn, userInfo?.user_id]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -569,7 +675,7 @@ export default function InternalChatbotApp() {
     }
 
     try {
-      const response = await fetch('http://localhost:8000/api/login', {
+      const response = await apiFetch(`${API_BASE_URL}/api/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -595,9 +701,12 @@ export default function InternalChatbotApp() {
   };
 
   const handleLogout = () => {
+    apiFetch(`${API_BASE_URL}/api/logout`, { method: 'POST' })
+      .catch(error => console.error('Unable to close server session:', error));
     localStorage.removeItem('corpai_user');
     setIsLoggedIn(false);
     setUserInfo(null);
+    clearPrivateAppData();
     setView('chat');
   };
 
@@ -605,7 +714,7 @@ export default function InternalChatbotApp() {
   const fetchUserList = async () => {
     if (currentRole !== 'admin') return;
     try {
-      const response = await fetch(`http://localhost:8000/api/admin/users?admin_role=${currentRole}`);
+      const response = await apiFetch(`${API_BASE_URL}/api/admin/users`);
       if (response.ok) {
         const data = await response.json();
         setUserList(data.users || []);
@@ -617,12 +726,10 @@ export default function InternalChatbotApp() {
 
   const fetchDocuments = async () => {
     try {
-      const response = await fetch('http://localhost:8000/api/documents');
+      const response = await apiFetch(`${API_BASE_URL}/api/documents`);
       if (response.ok) {
         const data = await response.json();
-        if (data.documents && data.documents.length > 0) {
-          setDocuments(data.documents);
-        }
+        setDocuments(data.documents || []);
         if (data.storage_info) {
           setStorageInfo(data.storage_info); // Cập nhật dung lượng thực từ server
         }
@@ -634,7 +741,7 @@ export default function InternalChatbotApp() {
 
   const fetchContacts = async () => {
     try {
-      const response = await fetch('http://localhost:8000/api/contacts');
+      const response = await apiFetch(`${API_BASE_URL}/api/contacts`);
       if (response.ok) {
         const data = await response.json();
         setContacts(data.contacts || []);
@@ -646,7 +753,7 @@ export default function InternalChatbotApp() {
 
   const fetchMeetings = async () => {
     try {
-      const response = await fetch('http://localhost:8000/api/meetings');
+      const response = await apiFetch(`${API_BASE_URL}/api/meetings`);
       if (response.ok) {
         const data = await response.json();
         setMeetings(data.meetings || []);
@@ -658,7 +765,7 @@ export default function InternalChatbotApp() {
 
   const fetchTasks = async () => {
     try {
-      const response = await fetch(`http://localhost:8000/api/tasks?user_role=${currentRole}&user_id=${userInfo?.user_id}`);
+      const response = await apiFetch(`${API_BASE_URL}/api/tasks`);
       if (response.ok) {
         const data = await response.json();
         setTasks(data.tasks || []);
@@ -668,14 +775,121 @@ export default function InternalChatbotApp() {
     }
   };
 
+  const fetchNotifications = async () => {
+    if (!userInfo?.user_id) return;
+    try {
+      const response = await apiFetch(`${API_BASE_URL}/api/notifications`);
+      if (!response.ok) throw new Error(`Notification request failed (${response.status})`);
+      const data = await response.json();
+      setNotifications(data.notifications || []);
+      setNotificationError('');
+    } catch (error) {
+      console.error('Unable to fetch notifications:', error);
+      setNotificationError(lang === 'vi' ? 'Không thể tải thông báo.' : 'Unable to load notifications.');
+    }
+  };
+
+  const markNotificationRead = async (notificationId = null) => {
+    if (!userInfo?.user_id) return;
+    const response = await apiFetch(`${API_BASE_URL}/api/notifications/read`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        notification_id: notificationId
+      })
+    });
+    if (response.status === 404 && notificationId) {
+      await fetchNotifications();
+      return false;
+    }
+    if (!response.ok) throw new Error(`Unable to update notifications (${response.status})`);
+    setNotifications(prev => prev.map(item => (
+      notificationId && item.id !== notificationId ? item : { ...item, is_read: true }
+    )));
+    setNotificationError('');
+    return true;
+  };
+
+  useEffect(() => {
+    if (!isLoggedIn || !userInfo?.user_id) {
+      setNotifications([]);
+      return undefined;
+    }
+
+    fetchNotifications();
+    const intervalId = window.setInterval(fetchNotifications, 10000);
+    return () => window.clearInterval(intervalId);
+  }, [isLoggedIn, userInfo?.user_id, currentRole, lang]);
+
+  const unreadNotificationCount = notifications.filter(item => !item.is_read).length;
+  const unreadCountFor = type => notifications.filter(item => item.type === type && !item.is_read).length;
+  const renderNotificationBadge = (count, position = 'absolute -top-1 -right-1') => count > 0 && (
+    <span className={`${position} min-w-5 h-5 px-1 bg-red-500 text-white text-[10px] font-bold rounded-full border-2 border-white flex items-center justify-center`}>
+      {count > 99 ? '99+' : count}
+    </span>
+  );
+
+  const handleNotificationClick = async (notification) => {
+    try {
+      if (!notification.is_read && !await markNotificationRead(notification.id)) return;
+    } catch (error) {
+      console.error('Unable to mark notification as read:', error);
+    }
+    setIsNotificationSidebarOpen(false);
+    setView(notification.target_view || 'chat');
+  };
+
+  const handleDeleteNotification = async (notificationId) => {
+    try {
+      const response = await apiFetch(
+        `${API_BASE_URL}/api/notifications/${encodeURIComponent(notificationId)}`,
+        { method: 'DELETE' }
+      );
+      if (response.status === 404) {
+        await fetchNotifications();
+        return;
+      }
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.detail || `Notification delete failed (${response.status})`);
+      }
+      setNotifications(prev => prev.filter(item => item.id !== notificationId));
+      setNotificationError('');
+    } catch (error) {
+      console.error('Unable to delete notification:', error);
+      setNotificationError(t.notificationDeleteError);
+    }
+  };
+
   useEffect(() => {
     if (isLoggedIn) {
       if (view === 'database') fetchDocuments();
       if (view === 'users') fetchUserList();
       if (view === 'contacts' || view === 'admin-contacts') fetchContacts();
-      if (view === 'meetings') fetchMeetings();
+      if (view === 'meetings') {
+        fetchMeetings();
+        fetchContacts();
+      }
       if (view === 'tasks') fetchTasks();
     }
+  }, [view, currentRole, isLoggedIn]);
+
+  useEffect(() => {
+    if (!isLoggedIn) return undefined;
+
+    const refreshVisibleData = () => {
+      if (view === 'database') fetchDocuments();
+      if (view === 'users') fetchUserList();
+      if (view === 'contacts' || view === 'admin-contacts') fetchContacts();
+      if (view === 'meetings') {
+        fetchMeetings();
+        fetchContacts();
+      }
+      if (view === 'tasks') fetchTasks();
+    };
+
+    const intervalId = window.setInterval(refreshVisibleData, 20000);
+    return () => window.clearInterval(intervalId);
   }, [view, currentRole, isLoggedIn]);
 
   // HÀM XÓA / GỠ TÀI LIỆU KHỎI HỆ THỐNG
@@ -690,7 +904,7 @@ export default function InternalChatbotApp() {
     }
 
     try {
-      const response = await fetch(`http://localhost:8000/api/documents/${fileName}?admin_role=${currentRole}`, {
+      const response = await apiFetch(`${API_BASE_URL}/api/documents/${fileName}`, {
         method: 'DELETE',
       });
 
@@ -699,6 +913,7 @@ export default function InternalChatbotApp() {
       if (response.ok) {
         alert(`✓ ${data.message}`);
         fetchDocuments();
+        fetchNotifications();
       } else {
         alert(`x Lỗi: ${data.detail}`);
       }
@@ -716,11 +931,10 @@ export default function InternalChatbotApp() {
     }
 
     try {
-      const response = await fetch('http://localhost:8000/api/admin/manage-user', {
+      const response = await apiFetch(`${API_BASE_URL}/api/admin/manage-user`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          admin_role: currentRole,
           user_id: selectedUser.user_id,
           name: selectedUser.name,
           role: selectedUser.role,
@@ -736,6 +950,7 @@ export default function InternalChatbotApp() {
         setSelectedUser({ user_id: '', name: '', role: 'hr', password: '', is_active: true });
         setIsEditingUser(false);
         fetchUserList();
+        fetchNotifications();
       } else {
         alert(`x Lỗi: ${data.detail}`);
       }
@@ -756,11 +971,10 @@ export default function InternalChatbotApp() {
     if (!window.confirm(`Bạn có chắc muốn ${statusText} tài khoản ${user.user_id} (${user.name})?`)) return;
 
     try {
-      const response = await fetch('http://localhost:8000/api/admin/manage-user', {
+      const response = await apiFetch(`${API_BASE_URL}/api/admin/manage-user`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          admin_role: currentRole,
           user_id: user.user_id,
           name: user.name,
           role: user.role,
@@ -770,6 +984,7 @@ export default function InternalChatbotApp() {
 
       if (response.ok) {
         fetchUserList();
+        fetchNotifications();
       } else {
         alert("x Lỗi khi cập nhật trạng thái!");
       }
@@ -809,24 +1024,29 @@ export default function InternalChatbotApp() {
     try {
       for (const fileName of fileNames) {
         const change = pendingDocChanges[fileName];
-        await fetch('http://localhost:8000/api/documents/update-meta', {
+        const response = await apiFetch(`${API_BASE_URL}/api/documents/update-meta`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             filename: fileName,
             category_tag: change.tag,
             access_role: change.access,
-            allow_download: change.allow_download,
-            admin_role: currentRole
+            allow_download: change.allow_download
           })
         });
+        if (!response.ok) {
+          const errorData = await response.json().catch(() => ({}));
+          throw new Error(errorData.detail || `Metadata update failed (${response.status})`);
+        }
       }
 
       setPendingDocChanges({});
       alert("✓ Đã lưu toàn bộ thay đổi vào CSDL thành công!");
       fetchDocuments();
+      fetchNotifications();
     } catch (error) {
-      alert("x Lỗi khi lưu thay đổi!");
+      const message = error instanceof Error ? error.message : String(error);
+      alert(`x Lỗi khi lưu thay đổi: ${message}`);
     } finally {
       setIsSavingDocs(false);
     }
@@ -904,20 +1124,87 @@ export default function InternalChatbotApp() {
     }));
   };
 
+  const handleToggleMeetingAttendee = (contact) => {
+    setNewMeetingForm(prev => {
+      const exists = prev.attendees?.some(attendee => attendee.user_id === contact.user_id);
+      const attendees = exists
+        ? prev.attendees.filter(attendee => attendee.user_id !== contact.user_id)
+        : [
+            ...(prev.attendees || []),
+            { user_id: contact.user_id, name: contact.name, status: 'present', reason: '' }
+          ];
+      return { ...prev, attendees };
+    });
+  };
+
+  const handleSelectAllAttendees = () => {
+    setNewMeetingForm(prev => ({
+      ...prev,
+      attendees: visibleAttendeeContacts.map(contact => ({
+        user_id: contact.user_id,
+        name: contact.name,
+        status: 'present',
+        reason: ''
+      }))
+    }));
+  };
+
+  const handleClearAttendees = () => {
+    setNewMeetingForm(prev => ({ ...prev, attendees: [] }));
+  };
+
+  const downloadApiPdf = async (url, fileName) => {
+    const response = await apiFetch(url);
+    if (!response.ok) throw new Error("Không thể xuất báo cáo PDF!");
+    const blob = await response.blob();
+    const objectUrl = window.URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = objectUrl;
+    link.download = fileName;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.URL.revokeObjectURL(objectUrl);
+  };
+
+  const handleExportMonthlyPdf = async () => {
+    try {
+      const params = new URLSearchParams({
+        month: String(currentCalendarDate.getMonth() + 1),
+        year: String(currentCalendarDate.getFullYear())
+      });
+      await downloadApiPdf(
+        `${API_BASE_URL}/api/meetings/export-month-pdf?${params}`,
+        `lich-cuoc-hop-${currentCalendarDate.getFullYear()}-${String(currentCalendarDate.getMonth() + 1).padStart(2, '0')}.pdf`
+      );
+    } catch (error) {
+      alert(error.message);
+    }
+  };
+
+  const handleExportMeetingPdf = async (meetingId) => {
+    try {
+      await downloadApiPdf(
+        `${API_BASE_URL}/api/meetings/${meetingId}/export-pdf`,
+        `Bien_Ban_Hop_${meetingId}.pdf`
+      );
+    } catch (error) {
+      alert(error.message);
+    }
+  };
+
   const handleSaveAllTrackingData = async () => {
     if (!selectedMeeting) return;
     setIsSavingAllTracking(true);
 
     try {
-      const response = await fetch('http://localhost:8000/api/meetings/manage', {
+      const response = await apiFetch(`${API_BASE_URL}/api/meetings/manage`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ...selectedMeeting,
           summary: summaryInput,
-          attendees: trackingAttendees,
-          user_id: userInfo?.user_id,
-          user_role: currentRole
+          attendees: trackingAttendees
         })
       });
 
@@ -926,6 +1213,7 @@ export default function InternalChatbotApp() {
         alert("✓ " + (lang === 'vi' ? "Đã lưu tất cả thông tin điểm danh & tóm tắt cuộc họp!" : "Saved all attendance and summary details!"));
         setShowMeetingModal(false);
         fetchMeetings();
+        fetchNotifications();
       } else {
         alert(`x Lỗi: ${data.detail}`);
       }
@@ -942,15 +1230,17 @@ export default function InternalChatbotApp() {
       alert("Vui lòng nhập tiêu đề cuộc họp!");
       return;
     }
+    if (currentRole !== 'admin') {
+      alert("Chỉ Admin mới có quyền lên lịch cuộc họp!");
+      return;
+    }
 
     try {
-      const response = await fetch('http://localhost:8000/api/meetings/manage', {
+      const response = await apiFetch(`${API_BASE_URL}/api/meetings/manage`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          ...newMeetingForm,
-          user_id: userInfo?.user_id,
-          user_role: currentRole
+          ...newMeetingForm
         })
       });
 
@@ -958,17 +1248,21 @@ export default function InternalChatbotApp() {
       if (response.ok) {
         alert("✓ " + (lang === 'vi' ? "Đã lên lịch cuộc họp thành công!" : "Meeting scheduled successfully!"));
         setShowCreateMeetingModal(false);
+        const resetToday = new Date();
+        const resetTodayStr = `${resetToday.getFullYear()}-${String(resetToday.getMonth() + 1).padStart(2, '0')}-${String(resetToday.getDate()).padStart(2, '0')}`;
         setNewMeetingForm({
           title: '',
-          date: '2026-10-15',
+          date: resetTodayStr,
           start_time: '09:00',
           end_time: '10:30',
           location: 'Phòng Họp A - Tầng 3',
           lead: 'Quản trị viên Hệ thống',
           secretary: 'NV001',
-          secretary_name: 'Nguyễn Văn A'
+          secretary_name: 'Nguyễn Văn A',
+          attendees: []
         });
         fetchMeetings();
+        fetchNotifications();
       } else {
         alert(`x Lỗi: ${data.detail}`);
       }
@@ -979,7 +1273,7 @@ export default function InternalChatbotApp() {
 
   const handleExportMeetingWord = async (meetingId) => {
     try {
-      const response = await fetch(`http://localhost:8000/api/meetings/${meetingId}/export-word`);
+      const response = await apiFetch(`${API_BASE_URL}/api/meetings/${meetingId}/export-word`);
       if (!response.ok) throw new Error("Lỗi khi xuất file Word!");
 
       const blob = await response.blob();
@@ -999,12 +1293,11 @@ export default function InternalChatbotApp() {
   const handleCreateTaskSubmit = async (e) => {
     e.preventDefault();
     try {
-      const response = await fetch('http://localhost:8000/api/tasks/manage', {
+      const response = await apiFetch(`${API_BASE_URL}/api/tasks/manage`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          ...newTaskForm,
-          user_role: currentRole
+          ...newTaskForm
         })
       });
       if (response.ok) {
@@ -1012,6 +1305,7 @@ export default function InternalChatbotApp() {
         setShowCreateTaskModal(false);
         setNewTaskForm({ title: '', description: '', department: 'it', assignee_id: 'NV002', assignee_name: 'Trần Thị B', priority: 'Trung bình', deadline: '2026-10-25' });
         fetchTasks();
+        fetchNotifications();
       }
     } catch (e) {
       alert("Lỗi kết nối máy chủ!");
@@ -1020,13 +1314,12 @@ export default function InternalChatbotApp() {
 
   const handleUpdateTaskStatus = async (taskId, newStatus) => {
     try {
-      const response = await fetch('http://localhost:8000/api/tasks/update-status', {
+      const response = await apiFetch(`${API_BASE_URL}/api/tasks/update-status`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           task_id: taskId,
-          status: newStatus,
-          user_id: userInfo?.user_id
+          status: newStatus
         })
       });
       if (response.ok) {
@@ -1040,7 +1333,7 @@ export default function InternalChatbotApp() {
   const handleDeleteTask = async (taskId) => {
     if (!window.confirm(`Bạn có chắc muốn xóa công việc ${taskId}?`)) return;
     try {
-      const response = await fetch(`http://localhost:8000/api/tasks/${taskId}?admin_role=${currentRole}`, {
+      const response = await apiFetch(`${API_BASE_URL}/api/tasks/${taskId}`, {
         method: 'DELETE'
       });
       if (response.ok) {
@@ -1060,12 +1353,11 @@ export default function InternalChatbotApp() {
     }
 
     try {
-      const response = await fetch('http://localhost:8000/api/contacts/manage', {
+      const response = await apiFetch(`${API_BASE_URL}/api/contacts/manage`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          ...selectedContact,
-          admin_role: currentRole
+          ...selectedContact
         })
       });
 
@@ -1087,7 +1379,7 @@ export default function InternalChatbotApp() {
     if (!window.confirm(`Bạn có chắc chắn muốn xóa nhân viên ${userId} khỏi danh bạ email không?`)) return;
 
     try {
-      const response = await fetch(`http://localhost:8000/api/contacts/${userId}?admin_role=${currentRole}`, {
+      const response = await apiFetch(`${API_BASE_URL}/api/contacts/${userId}`, {
         method: 'DELETE'
       });
 
@@ -1116,7 +1408,7 @@ export default function InternalChatbotApp() {
     formData.append('allow_download', uploadAllowDownload);
 
     try {
-      const response = await fetch('http://localhost:8000/api/upload', {
+      const response = await apiFetch(`${API_BASE_URL}/api/upload`, {
         method: 'POST',
         body: formData,
       });
@@ -1127,6 +1419,7 @@ export default function InternalChatbotApp() {
         setShowUploadModal(false);
         setUploadFileObj(null);
         fetchDocuments();
+        fetchNotifications();
       } else {
         alert(`x Lỗi upload: ${data.detail || 'Không thể xử lý tài liệu'}`);
       }
@@ -1139,7 +1432,7 @@ export default function InternalChatbotApp() {
 
   const handleDownloadFile = async (fileName) => {
     try {
-      const response = await fetch(`http://localhost:8000/api/download/${fileName}?user_role=${currentRole}`);
+      const response = await apiFetch(`${API_BASE_URL}/api/download/${fileName}`);
       if (!response.ok) {
         const errData = await response.json();
         throw new Error(errData.detail || "Lỗi tải file!");
@@ -1170,7 +1463,7 @@ export default function InternalChatbotApp() {
     updateActiveChat(updatedMessages);
 
     try {
-      const response = await fetch('http://localhost:8000/api/chat', {
+      const response = await apiFetch(`${API_BASE_URL}/api/chat`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1178,7 +1471,6 @@ export default function InternalChatbotApp() {
             role: msg.role === 'model' ? 'assistant' : 'user',
             content: msg.content
           })),
-          user_role: currentRole,
           language: lang
         })
       });
@@ -1228,6 +1520,9 @@ export default function InternalChatbotApp() {
                           (doc.tag && doc.tag.toLowerCase().includes(searchQuery.toLowerCase()));
     return hasRoleAccess && matchesSearch;
   });
+  const indexedPercentage = visibleDocuments.length
+    ? Math.round((visibleDocuments.filter(doc => doc.indexed).length / visibleDocuments.length) * 100)
+    : 0;
 
   // MÀN HÌNH ĐĂNG NHẬP
   if (!isLoggedIn) {
@@ -1341,8 +1636,9 @@ export default function InternalChatbotApp() {
           <CalendarIcon className="w-5 h-5 text-purple-400" /> {t.meetings}
         </button>
 
-        <button onClick={() => setView('contacts')} className={`w-full flex items-center gap-3 py-2.5 px-4 rounded-lg transition-colors font-medium cursor-pointer ${view === 'contacts' ? 'bg-slate-800 text-white' : 'hover:bg-slate-800/50'}`}>
+        <button onClick={() => setView('contacts')} className={`relative w-full flex items-center gap-3 py-2.5 px-4 rounded-lg transition-colors font-medium cursor-pointer ${view === 'contacts' ? 'bg-slate-800 text-white' : 'hover:bg-slate-800/50'}`}>
           <Mail className="w-5 h-5 text-amber-400" /> {t.contacts}
+          {renderNotificationBadge(unreadCountFor('employee'), 'absolute top-2 right-3')}
         </button>
 
         {currentRole === 'admin' && (
@@ -1431,17 +1727,26 @@ export default function InternalChatbotApp() {
               {msg.role === 'user' ? <User className="w-5 h-5" /> : <Bot className="w-5 h-5" />}
             </div>
             <div className={`px-4 py-3 rounded-2xl max-w-[85%] text-[15px] leading-relaxed shadow-sm ${msg.role === 'user' ? 'bg-indigo-600 text-white rounded-tr-sm' : 'bg-white text-slate-700 border border-slate-100 rounded-tl-sm'}`}>
-              {msg.content}
+              <span className="whitespace-pre-wrap">{msg.content}</span>
               {msg.citations && msg.citations.length > 0 && (
                 <div className="mt-3 pt-3 border-t border-slate-100/20 flex items-center gap-2 flex-wrap">
-                  {msg.citations.map((cite, i) => {
+                  {Array.from(msg.citations.reduce((groups, cite) => {
+                    const group = groups.get(cite.file);
+                    if (group) {
+                      group.pages.add(cite.page);
+                    } else {
+                      groups.set(cite.file, { ...cite, pages: new Set([cite.page]) });
+                    }
+                    return groups;
+                  }, new Map()).values()).map((cite) => {
                     const canDownloadInChat = currentRole === 'admin' || cite.allow_download === 'all' || (cite.allow_download === 'role_based' && (cite.access === 'all' || cite.access === currentRole));
+                    const pages = Array.from(cite.pages).sort((a, b) => Number(a) - Number(b));
 
                     return (
-                      <div key={i} className="flex items-center gap-2 bg-slate-100/50 border border-slate-200/60 rounded-lg px-2.5 py-1 text-xs text-slate-600">
+                      <div key={cite.file} className="flex items-center gap-2 bg-slate-100/50 border border-slate-200/60 rounded-lg px-2.5 py-1 text-xs text-slate-600">
                         <FileText className="w-3.5 h-3.5 text-indigo-400" />
                         <span className="font-mono bg-white px-1.5 rounded border border-slate-100 font-medium">{cite.file}</span>
-                        <span className="text-slate-400">{t.page} {cite.page}</span>
+                        <span className="text-slate-400">{t.page} {pages.join(', ')}</span>
                         
                         {canDownloadInChat ? (
                           <button 
@@ -1532,7 +1837,7 @@ export default function InternalChatbotApp() {
           <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm flex items-center justify-between">
             <div>
               <div className="text-xs font-semibold text-slate-500 uppercase tracking-wider">{t.statIndexed}</div>
-              <div className="text-2xl font-bold text-emerald-600 mt-1">100% <span className="text-sm font-normal text-slate-400">ready</span></div>
+              <div className="text-2xl font-bold text-emerald-600 mt-1">{indexedPercentage}% <span className="text-sm font-normal text-slate-400">ready</span></div>
             </div>
             <div className="p-3 bg-emerald-50 text-emerald-600 rounded-xl"><Server className="w-6 h-6" /></div>
           </div>
@@ -1582,9 +1887,9 @@ export default function InternalChatbotApp() {
                   const currentStagedAccess = pendingDocChanges[doc.name]?.access || doc.access || 'all';
                   const currentStagedAllowDownload = pendingDocChanges[doc.name]?.allow_download || doc.allow_download || 'role_based';
 
-                  const canDownloadFile = currentRole === 'admin' || 
+                  const canDownloadFile = doc.indexed && (currentRole === 'admin' || 
                     currentStagedAllowDownload === 'all' || 
-                    (currentStagedAllowDownload === 'role_based' && (currentStagedAccess === 'all' || currentStagedAccess === currentRole));
+                    (currentStagedAllowDownload === 'role_based' && (currentStagedAccess === 'all' || currentStagedAccess === currentRole)));
 
                   return (
                     <tr key={doc.id} className="hover:bg-slate-50/80 transition-colors">
@@ -1597,7 +1902,7 @@ export default function InternalChatbotApp() {
                       <td className="px-6 py-4">{doc.type}</td>
                       
                       <td className="px-6 py-4">
-                        {currentRole === 'admin' ? (
+                        {currentRole === 'admin' && doc.indexed ? (
                           <select
                             value={currentStagedTag}
                             onChange={(e) => handleStageDocChange(doc.name, doc.tag, doc.access, doc.allow_download, 'tag', e.target.value)}
@@ -1611,6 +1916,8 @@ export default function InternalChatbotApp() {
                               <option key={tag} value={tag}>🏷️ {tag}</option>
                             ))}
                           </select>
+                        ) : currentRole === 'admin' ? (
+                          <span title="Re-upload this file to index it and assign access." className="text-xs text-amber-700">Not indexed</span>
                         ) : (
                           <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-indigo-50 text-indigo-600 border border-indigo-200">
                             🏷️ {doc.tag || 'Nội bộ'}
@@ -1621,7 +1928,7 @@ export default function InternalChatbotApp() {
                       <td className="px-6 py-4 font-mono text-xs text-slate-500">{doc.date}</td>
                       
                       <td className="px-6 py-4">
-                        {currentRole === 'admin' ? (
+                        {currentRole === 'admin' && doc.indexed ? (
                           <select
                             value={currentStagedAccess}
                             onChange={(e) => handleStageDocChange(doc.name, doc.tag, doc.access, doc.allow_download, 'access', e.target.value)}
@@ -1637,15 +1944,17 @@ export default function InternalChatbotApp() {
                             <option value="sales">SALES</option>
                             <option value="admin">ADMIN</option>
                           </select>
+                        ) : currentRole === 'admin' ? (
+                          <span title="Re-upload this file to index it and assign access." className="text-xs text-amber-700">Not indexed</span>
                         ) : (
                           <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-100 text-slate-700 border border-slate-200 uppercase">
-                            {doc.access}
+                            {doc.access || 'Not indexed'}
                           </span>
                         )}
                       </td>
 
                       <td className="px-6 py-4">
-                        {currentRole === 'admin' ? (
+                        {currentRole === 'admin' && doc.indexed ? (
                           <select
                             value={currentStagedAllowDownload}
                             onChange={(e) => handleStageDocChange(doc.name, doc.tag, doc.access, doc.allow_download, 'allow_download', e.target.value)}
@@ -1659,9 +1968,11 @@ export default function InternalChatbotApp() {
                             <option value="all">🌐 All Users</option>
                             <option value="admin_only">🔒 Admin Only</option>
                           </select>
+                        ) : currentRole === 'admin' ? (
+                          <span title="Re-upload this file to index it and assign access." className="text-xs text-amber-700">Not indexed</span>
                         ) : (
                           <span className="text-xs font-medium text-slate-500">
-                            {doc.allow_download === 'all' ? '🌐 Tất cả' : doc.allow_download === 'role_based' ? '🎯 Phòng ban' : '🔒 Khóa'}
+                            {doc.allow_download === 'all' ? '🌐 Tất cả' : doc.allow_download === 'role_based' ? '🎯 Phòng ban' : doc.allow_download === 'admin_only' ? '🔒 Khóa' : 'Not indexed'}
                           </span>
                         )}
                       </td>
@@ -1943,9 +2254,34 @@ export default function InternalChatbotApp() {
     );
   };
 
+  const getNotificationIcon = (type) => {
+    if (type === 'meeting') return <CalendarIcon className="w-5 h-5" />;
+    if (type === 'task') return <CheckSquare className="w-5 h-5" />;
+    if (type === 'employee') return <User className="w-5 h-5" />;
+    return <Database className="w-5 h-5" />;
+  };
+
+  const getNotificationTypeLabel = (type) => {
+    const labels = {
+      vi: { document: 'Tài liệu', meeting: 'Lịch họp', task: 'Công việc', employee: 'Nhân viên' },
+      en: { document: 'Document', meeting: 'Meeting', task: 'Task', employee: 'Employee' },
+      de: { document: 'Dokument', meeting: 'Meeting', task: 'Aufgabe', employee: 'Mitarbeiter' }
+    };
+    return (labels[lang] || labels.vi)[type] || (lang === 'en' ? 'Update' : 'Cập nhật');
+  };
+
+  const formatNotificationTime = (value) => {
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return '';
+    const locale = lang === 'vi' ? 'vi-VN' : lang === 'de' ? 'de-DE' : 'en-US';
+    return date.toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' });
+  };
+
   const renderMeetingsView = () => {
     const calendarDays = getCalendarDays();
     const currentMonthYearStr = currentCalendarDate.toLocaleDateString(lang === 'vi' ? 'vi-VN' : 'en-US', { month: 'long', year: 'numeric' });
+    const canManageSelectedMeeting =
+      currentRole === 'admin' || selectedMeeting?.secretary === userInfo?.user_id;
 
     return (
       <div className="flex-1 flex flex-col h-full bg-slate-50 overflow-hidden">
@@ -1960,12 +2296,14 @@ export default function InternalChatbotApp() {
             <button onClick={toggleLanguage} className="flex items-center gap-1 text-sm bg-slate-100 hover:bg-slate-200 text-slate-700 py-1.5 px-3 rounded-md border border-slate-200 font-medium cursor-pointer uppercase">
               <Globe className="w-4 h-4" /> <span>{lang}</span>
             </button>
-            <button
-              onClick={() => setShowCreateMeetingModal(true)}
-              className="bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold px-4 py-2 rounded-xl shadow-sm flex items-center gap-2 cursor-pointer transition-colors"
-            >
-              <Plus className="w-4 h-4" /> {t.btnNewMeeting}
-            </button>
+            {currentRole === 'admin' && (
+              <button
+                onClick={() => setShowCreateMeetingModal(true)}
+                className="bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold px-4 py-2 rounded-xl shadow-sm flex items-center gap-2 cursor-pointer transition-colors"
+              >
+                <Plus className="w-4 h-4" /> {t.btnNewMeeting}
+              </button>
+            )}
           </div>
         </header>
 
@@ -1981,9 +2319,18 @@ export default function InternalChatbotApp() {
                 </div>
               </div>
 
-              <span className="text-xs font-semibold bg-purple-50 text-purple-700 px-3.5 py-1.5 rounded-full border border-purple-200">
-                {meetings.length} {t.mtgSavedCount}
-              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={handleExportMonthlyPdf}
+                  className="text-xs font-semibold bg-white text-slate-700 px-3 py-1.5 rounded-full border border-slate-200 hover:border-purple-300 hover:text-purple-700 flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  PDF
+                </button>
+                <span className="text-xs font-semibold bg-purple-50 text-purple-700 px-3.5 py-1.5 rounded-full border border-purple-200">
+                  {meetings.length} {t.mtgSavedCount}
+                </span>
+              </div>
             </div>
 
             <div className="grid grid-cols-7 gap-2 text-center text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">
@@ -1999,9 +2346,9 @@ export default function InternalChatbotApp() {
                 const dayMeetings = meetings.filter(m => m.date === item.dateStr);
 
                 return (
-                  <div key={item.dateStr} className="min-h-[105px] bg-slate-50/70 border border-slate-200/80 rounded-xl p-2 flex flex-col justify-between hover:border-purple-400 transition-all hover:shadow-xs">
+                  <div key={item.dateStr} className={`min-h-[105px] bg-slate-50/70 border rounded-xl p-2 flex flex-col justify-between hover:border-purple-400 transition-all hover:shadow-xs ${item.dateStr === todayDateStr ? 'border-purple-500 ring-2 ring-purple-100 bg-purple-50/60' : 'border-slate-200/80'}`}>
                     <div className="flex justify-between items-center">
-                      <span className="text-xs font-bold text-slate-700 font-mono">{item.day}</span>
+                      <span className={`text-xs font-bold font-mono ${item.dateStr === todayDateStr ? 'w-7 h-7 rounded-full bg-purple-600 text-white flex items-center justify-center' : 'text-slate-700'}`}>{item.day}</span>
                       {dayMeetings.length > 0 && (
                         <span className="w-2 h-2 rounded-full bg-purple-500 animate-pulse"></span>
                       )}
@@ -2115,6 +2462,58 @@ export default function InternalChatbotApp() {
                   </div>
                 </div>
 
+                {currentRole === 'admin' && (
+                  <div>
+                    <div className="flex items-center justify-between mb-2">
+                      <label className="block text-xs font-semibold text-slate-500 uppercase">
+                        {t.mtgAttendees} ({newMeetingForm.attendees.length} {t.mtgSelected})
+                      </label>
+                      <div className="flex items-center gap-2">
+                        <button type="button" onClick={handleSelectAllAttendees} className="text-[11px] text-purple-600 font-semibold hover:text-purple-800 cursor-pointer">{t.mtgSelectFiltered}</button>
+                        <span className="text-slate-300">|</span>
+                        <button type="button" onClick={handleClearAttendees} className="text-[11px] text-slate-500 font-semibold hover:text-slate-700 cursor-pointer">{t.mtgClearAttendees}</button>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 mb-2">
+                      <label htmlFor="meeting-attendee-role" className="text-xs text-slate-500">{t.mtgAttendeeRoleFilter}</label>
+                      <select
+                        id="meeting-attendee-role"
+                        value={attendeeRoleFilter}
+                        onChange={(e) => setAttendeeRoleFilter(e.target.value)}
+                        className="px-2 py-1 border border-slate-200 rounded-lg text-xs bg-white"
+                      >
+                        <option value="all">{t.mtgAllRoles}</option>
+                        {ROLES.map(role => (
+                          <option key={role.id} value={role.id}>
+                            {lang === 'vi' ? role.labelVi : role.labelEn}
+                          </option>
+                        ))}
+                        <option value="unassigned">{t.mtgUnassignedRole}</option>
+                      </select>
+                    </div>
+                    <div className="max-h-28 overflow-y-auto border border-slate-200 rounded-xl p-2 grid grid-cols-2 gap-1.5 bg-slate-50">
+                      {visibleAttendeeContacts.map(contact => {
+                        const selected = newMeetingForm.attendees?.some(attendee => attendee.user_id === contact.user_id);
+                        return (
+                          <label key={contact.user_id} className={`flex items-center gap-2 rounded-lg px-2 py-1.5 text-xs cursor-pointer border ${selected ? 'bg-purple-50 border-purple-200 text-purple-800' : 'bg-white border-slate-100 text-slate-700'}`}>
+                            <input
+                              type="checkbox"
+                              checked={Boolean(selected)}
+                              onChange={() => handleToggleMeetingAttendee(contact)}
+                              className="w-3.5 h-3.5 rounded border-slate-300 text-purple-600"
+                            />
+                            <span className="truncate font-semibold">{contact.name}</span>
+                            <span className="ml-auto text-[10px] text-slate-400 font-mono">{contact.user_id}</span>
+                          </label>
+                        );
+                      })}
+                      {visibleAttendeeContacts.length === 0 && (
+                        <div className="col-span-2 text-xs text-slate-400 py-3 text-center">{t.mtgNoAttendees}</div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
                 <button 
                   type="submit" 
                   className="w-full bg-purple-600 hover:bg-purple-700 text-white font-medium py-2.5 rounded-xl text-sm shadow-md transition-all mt-2 cursor-pointer"
@@ -2172,7 +2571,8 @@ export default function InternalChatbotApp() {
                                 type="checkbox"
                                 checked={att.status === 'present'}
                                 onChange={() => handleToggleAttendance(att.user_id)}
-                                className="w-4 h-4 text-emerald-600 rounded border-slate-300 focus:ring-emerald-500 cursor-pointer"
+                                disabled={!canManageSelectedMeeting}
+                                className="w-4 h-4 text-emerald-600 rounded border-slate-300 focus:ring-emerald-500 cursor-pointer disabled:cursor-not-allowed"
                               />
                             </td>
                             <td className="px-4 py-3 font-mono font-bold text-slate-800">{att.user_id}</td>
@@ -2190,8 +2590,9 @@ export default function InternalChatbotApp() {
                                   type="text"
                                   value={att.reason || ''}
                                   onChange={(e) => handleReasonChange(att.user_id, e.target.value)}
+                                  disabled={!canManageSelectedMeeting}
                                   placeholder="..."
-                                  className="w-full px-2.5 py-1 bg-white border border-rose-200 rounded text-xs focus:outline-none focus:border-rose-400"
+                                  className="w-full px-2.5 py-1 bg-white border border-rose-200 rounded text-xs focus:outline-none focus:border-rose-400 disabled:bg-slate-100"
                                 />
                               ) : (
                                 <span className="text-slate-400 italic">-</span>
@@ -2209,28 +2610,39 @@ export default function InternalChatbotApp() {
                   <textarea 
                     value={summaryInput}
                     onChange={(e) => setSummaryInput(e.target.value)}
+                    disabled={!canManageSelectedMeeting}
                     placeholder="..."
-                    className="w-full p-3.5 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-purple-500/20 font-sans leading-relaxed"
+                    className="w-full p-3.5 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-purple-500/20 font-sans leading-relaxed disabled:bg-slate-100"
                     rows={4}
                   />
                 </div>
 
                 <div className="pt-2 flex items-center justify-between border-t border-slate-100">
-                  <button
-                    onClick={() => handleExportMeetingWord(selectedMeeting.id)}
-                    className="bg-blue-600 hover:bg-blue-700 text-white font-semibold py-2.5 px-4 rounded-xl text-xs flex items-center gap-2 shadow-md transition-all cursor-pointer"
-                  >
-                    <Download className="w-4 h-4" /> {t.btnExportWord}
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => handleExportMeetingWord(selectedMeeting.id)}
+                      className="bg-blue-600 hover:bg-blue-700 text-white font-semibold py-2.5 px-4 rounded-xl text-xs flex items-center gap-2 shadow-md transition-all cursor-pointer"
+                    >
+                      <Download className="w-4 h-4" /> {t.btnExportWord}
+                    </button>
+                    <button
+                      onClick={() => handleExportMeetingPdf(selectedMeeting.id)}
+                      className="bg-rose-600 hover:bg-rose-700 text-white font-semibold py-2.5 px-4 rounded-xl text-xs flex items-center gap-2 shadow-md transition-all cursor-pointer"
+                    >
+                      <Download className="w-4 h-4" /> PDF
+                    </button>
+                  </div>
 
-                  <button
-                    onClick={handleSaveAllTrackingData}
-                    disabled={isSavingAllTracking}
-                    className="bg-purple-600 hover:bg-purple-700 text-white font-bold py-2.5 px-6 rounded-xl text-xs flex items-center gap-2 shadow-md transition-all cursor-pointer"
-                  >
-                    <CheckSquare className="w-4 h-4" />
-                    <span>{isSavingAllTracking ? t.btnSavingTracking : t.btnSaveAllTracking}</span>
-                  </button>
+                  {canManageSelectedMeeting && (
+                    <button
+                      onClick={handleSaveAllTrackingData}
+                      disabled={isSavingAllTracking}
+                      className="bg-purple-600 hover:bg-purple-700 text-white font-bold py-2.5 px-6 rounded-xl text-xs flex items-center gap-2 shadow-md transition-all cursor-pointer"
+                    >
+                      <CheckSquare className="w-4 h-4" />
+                      <span>{isSavingAllTracking ? t.btnSavingTracking : t.btnSaveAllTracking}</span>
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
@@ -2750,49 +3162,153 @@ export default function InternalChatbotApp() {
       </main>
 
       {/* RIGHT QUICK-ACCESS SIDEBAR */}
-      <aside className="w-16 border-l border-slate-200 flex flex-col items-center py-6 gap-6 shadow-sm z-20" style={{ backgroundColor: branding.rightSidebarColor }}>
-        <button
-          onClick={() => {
-            setView('tasks');
-            setUnreadNotifs(prev => ({ ...prev, tasks: false }));
-          }}
-          className="relative p-3 text-slate-600 hover:text-indigo-600 hover:bg-slate-100 rounded-xl transition-all"
-          title="Công việc được giao"
-        >
-          <CheckSquare className="w-6 h-6" />
-          {unreadNotifs.tasks && (
-            <span className="absolute top-2 right-2 w-3 h-3 bg-red-500 rounded-full border-2 border-white animate-pulse" />
-          )}
-        </button>
-
-        <button
-          onClick={() => {
-            setView('meetings');
-            setUnreadNotifs(prev => ({ ...prev, meetings: false }));
-          }}
-          className="relative p-3 text-slate-600 hover:text-indigo-600 hover:bg-slate-100 rounded-xl transition-all"
-          title="Lịch cuộc họp mới"
-        >
-          <CalendarIcon className="w-6 h-6" />
-          {unreadNotifs.meetings && (
-            <span className="absolute top-2 right-2 w-3 h-3 bg-red-500 rounded-full border-2 border-white animate-pulse" />
-          )}
-        </button>
-
-        <button
-          onClick={() => {
-            setView('database');
-            setUnreadNotifs(prev => ({ ...prev, docs: false }));
-          }}
-          className="relative p-3 text-slate-600 hover:text-indigo-600 hover:bg-slate-100 rounded-xl transition-all"
-          title="Cơ sở dữ liệu & File mới"
-        >
-          <Database className="w-6 h-6" />
-          {unreadNotifs.docs && (
-            <span className="absolute top-2 right-2 w-3 h-3 bg-red-500 rounded-full border-2 border-white animate-pulse" />
-          )}
-        </button>
+      <aside className="w-16 border-l border-slate-200 flex flex-col items-center py-5 gap-4 shadow-sm z-20 shrink-0" style={{ backgroundColor: branding.rightSidebarColor }}>
+        {isLoggedIn && (
+          <>
+            <button
+              onClick={() => setIsNotificationSidebarOpen(open => !open)}
+              className={`relative p-3 rounded-xl transition-all ${isNotificationSidebarOpen ? 'bg-indigo-50 text-indigo-600' : 'text-slate-600 hover:text-indigo-600 hover:bg-slate-100'}`}
+              title={lang === 'vi' ? 'Thông báo' : lang === 'de' ? 'Benachrichtigungen' : 'Notifications'}
+              aria-label="Notifications"
+              aria-expanded={isNotificationSidebarOpen}
+            >
+              <Bell className="w-6 h-6" />
+              {renderNotificationBadge(unreadNotificationCount)}
+            </button>
+            <div className="w-8 border-t border-slate-200" />
+            <button
+              onClick={() => setView('tasks')}
+              className="relative p-3 text-slate-600 hover:text-indigo-600 hover:bg-slate-100 rounded-xl transition-all"
+              title={lang === 'vi' ? 'Công việc được giao' : 'Assigned tasks'}
+            >
+              <CheckSquare className="w-6 h-6" />
+              {renderNotificationBadge(unreadCountFor('task'), 'absolute top-0 right-0')}
+            </button>
+            <button
+              onClick={() => setView('meetings')}
+              className="relative p-3 text-slate-600 hover:text-indigo-600 hover:bg-slate-100 rounded-xl transition-all"
+              title={lang === 'vi' ? 'Lịch cuộc họp' : 'Meeting calendar'}
+            >
+              <CalendarIcon className="w-6 h-6" />
+              {renderNotificationBadge(unreadCountFor('meeting'), 'absolute top-0 right-0')}
+            </button>
+            <button
+              onClick={() => setView('database')}
+              className="relative p-3 text-slate-600 hover:text-indigo-600 hover:bg-slate-100 rounded-xl transition-all"
+              title={lang === 'vi' ? 'Cơ sở dữ liệu & file mới' : 'Database and new files'}
+            >
+              <Database className="w-6 h-6" />
+              {renderNotificationBadge(unreadCountFor('document'), 'absolute top-0 right-0')}
+            </button>
+          </>
+        )}
       </aside>
+
+      {isLoggedIn && isNotificationSidebarOpen && (
+        <>
+          <button
+            type="button"
+            className="fixed inset-0 z-30 bg-slate-900/10 cursor-default"
+            aria-label="Close notifications"
+            onClick={() => setIsNotificationSidebarOpen(false)}
+          />
+          <aside className="fixed top-0 right-16 bottom-0 z-40 w-80 max-w-[calc(100vw-4rem)] bg-white border-l border-slate-200 shadow-2xl flex flex-col">
+            <header className="px-4 py-4 border-b border-slate-100 flex items-start justify-between gap-3">
+              <div>
+                <h2 className="font-bold text-slate-800">
+                  {lang === 'vi' ? 'Thông báo' : lang === 'de' ? 'Benachrichtigungen' : 'Notifications'}
+                </h2>
+                <p className="text-xs text-slate-500 mt-1">
+                  {unreadNotificationCount} {lang === 'vi' ? 'chưa đọc' : lang === 'de' ? 'ungelesen' : 'unread'}
+                </p>
+              </div>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  disabled={unreadNotificationCount === 0}
+                  onClick={async () => {
+                    try {
+                      await markNotificationRead();
+                    } catch (error) {
+                      console.error('Unable to mark all notifications as read:', error);
+                      setNotificationError(lang === 'vi' ? 'Không thể cập nhật thông báo.' : 'Unable to update notifications.');
+                    }
+                  }}
+                  className="p-2 text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg disabled:opacity-40 disabled:cursor-not-allowed"
+                  title={lang === 'vi' ? 'Đánh dấu tất cả đã đọc' : 'Mark all as read'}
+                  aria-label="Mark all notifications as read"
+                >
+                  <Check className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsNotificationSidebarOpen(false)}
+                  className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg"
+                  aria-label="Close notifications"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </header>
+            {notificationError && (
+              <div className="px-4 py-2 text-xs text-rose-700 bg-rose-50 border-b border-rose-100">
+                {notificationError}
+              </div>
+            )}
+            <div className="flex-1 overflow-y-auto">
+              {notifications.map(notification => (
+                <div
+                  key={notification.id}
+                  className={`w-full px-4 py-3.5 border-b border-slate-100 flex gap-2 items-start transition-colors ${notification.is_read ? 'bg-white' : 'bg-indigo-50/60'}`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => handleNotificationClick(notification)}
+                    className="min-w-0 flex-1 text-left flex gap-3 hover:bg-slate-50"
+                  >
+                    <span className={`mt-0.5 shrink-0 w-9 h-9 rounded-full flex items-center justify-center ${notification.type === 'meeting' ? 'bg-purple-100 text-purple-700' : notification.type === 'task' ? 'bg-emerald-100 text-emerald-700' : notification.type === 'employee' ? 'bg-indigo-100 text-indigo-700' : 'bg-blue-100 text-blue-700'}`}>
+                      {getNotificationIcon(notification.type)}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] font-bold uppercase tracking-wide text-slate-500">
+                          {getNotificationTypeLabel(notification.type)}
+                        </span>
+                        {!notification.is_read && <span className="w-2 h-2 shrink-0 rounded-full bg-indigo-600" />}
+                      </span>
+                      <span className="block text-sm font-semibold text-slate-800 mt-1">{notification.title}</span>
+                      <span className="block text-xs text-slate-600 mt-1 leading-relaxed">{notification.message}</span>
+                      <span className="block text-[10px] text-slate-400 mt-2">{formatNotificationTime(notification.created_at)}</span>
+                    </span>
+                  </button>
+                  {notification.is_read && (
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteNotification(notification.id)}
+                      className="shrink-0 mt-1 p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
+                      title={t.deleteReadNotification}
+                      aria-label={t.deleteReadNotification}
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+              ))}
+              {notifications.length === 0 && !notificationError && (
+                <div className="px-6 py-14 text-center">
+                  <Bell className="w-8 h-8 text-slate-300 mx-auto mb-3" />
+                  <p className="text-sm font-medium text-slate-600">
+                    {lang === 'vi' ? 'Bạn đã cập nhật.' : lang === 'de' ? 'Alles ist auf dem neuesten Stand.' : "You're all caught up."}
+                  </p>
+                  <p className="text-xs text-slate-400 mt-1">
+                    {lang === 'vi' ? 'Thông báo mới sẽ xuất hiện ở đây.' : 'New files, meetings, and tasks will appear here.'}
+                  </p>
+                </div>
+              )}
+            </div>
+          </aside>
+        </>
+      )}
 
       {showUploadModal && (
         <div className="fixed inset-0 bg-slate-900/60 z-50 flex items-center justify-center p-4 backdrop-blur-sm">
