@@ -5,7 +5,7 @@ import {
   ChevronDown, Globe, Server, HardDrive, UserPlus, Users, 
   LogOut, Mail, Building, Trash2, CheckCircle, AlertCircle,
   Calendar as CalendarIcon, Clock, CheckSquare, Edit3, CheckCircle2, AlertTriangle, Scissors,
-  Sun, Moon, Bell, Check, Filter, Eye, EyeOff
+  Sun, Moon, Bell, Check, Filter, Eye, EyeOff, Key, XCircle
 } from 'lucide-react';
 import LogoCropModal from './components/LogoCropModal.jsx';
 
@@ -1443,6 +1443,21 @@ export default function InternalChatbotApp() {
   const [loginUserId, setLoginUserId] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
   const [loginError, setLoginError] = useState('');
+  const [showForgotPasswordBtn, setShowForgotPasswordBtn] = useState(false);
+  const [approvedResetInfo, setApprovedResetInfo] = useState(null);
+  const [resetFlow, setResetFlow] = useState(() => {
+    try {
+      const saved = sessionStorage.getItem('corpai_pending_reset');
+      return saved ? JSON.parse(saved) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [resetNewPassword, setResetNewPassword] = useState('');
+  const [resetConfirmPassword, setResetConfirmPassword] = useState('');
+  const [resetError, setResetError] = useState('');
+  const [resetBusy, setResetBusy] = useState(false);
+  const [passwordResetRequests, setPasswordResetRequests] = useState([]);
 
   const [currentRole, setCurrentRole] = useState('hr');
   const [view, setView] = useState('chat'); // 'chat' | 'database' | 'users' | 'contacts' | 'admin-contacts' | 'meetings' | 'tasks'
@@ -1660,11 +1675,157 @@ export default function InternalChatbotApp() {
         setIsLoggedIn(true);
         localStorage.setItem('corpai_user', JSON.stringify(data.user));
         setLoginPassword('');
+        setShowForgotPasswordBtn(false);
+        setApprovedResetInfo(null);
+        setResetFlow(null);
+        sessionStorage.removeItem('corpai_pending_reset');
       } else {
         setLoginError(data.detail || t.loginFailed);
+        if (data.can_reset_password && data.reset_request_id && data.reset_token) {
+          setApprovedResetInfo({
+            stage: 'approved',
+            requestId: data.reset_request_id,
+            resetToken: data.reset_token,
+            userId: data.user_id || loginUserId.trim().toUpperCase(),
+            userName: data.user_name || loginUserId.trim().toUpperCase(),
+          });
+          setShowForgotPasswordBtn(false);
+        } else if (data.reset_pending) {
+          setApprovedResetInfo(null);
+          setShowForgotPasswordBtn(false);
+        } else if (response.status === 401 && loginUserId.trim()) {
+          setApprovedResetInfo(null);
+          setShowForgotPasswordBtn(true);
+        } else {
+          setApprovedResetInfo(null);
+          setShowForgotPasswordBtn(false);
+        }
       }
     } catch (error) {
       setLoginError(t.backendConnectError);
+    }
+  };
+
+  const handleRequestPasswordReset = async () => {
+    const uid = loginUserId.trim().toUpperCase();
+    if (!uid) {
+      setLoginError(t.loginMissingFields);
+      return;
+    }
+    setResetBusy(true);
+    setResetError('');
+    setLoginError('');
+    try {
+      const response = await apiFetch(`${API_BASE_URL}/api/auth/request-password-reset`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ user_id: uid }),
+      });
+      const data = await response.json();
+      if (response.ok) {
+        const nextFlow = {
+          stage: 'waiting',
+          requestId: data.request_id,
+          clientSecret: data.client_secret,
+          userId: data.user_id,
+          userName: data.user_name || data.user_id,
+          resetToken: null,
+        };
+        setResetFlow(nextFlow);
+        sessionStorage.setItem('corpai_pending_reset', JSON.stringify(nextFlow));
+        setShowForgotPasswordBtn(false);
+      } else {
+        setLoginError(data.detail || 'Không thể gửi yêu cầu đặt lại mật khẩu.');
+      }
+    } catch {
+      setLoginError(t.backendConnectError);
+    } finally {
+      setResetBusy(false);
+    }
+  };
+
+  const cancelPasswordResetFlow = () => {
+    setResetFlow(null);
+    setResetNewPassword('');
+    setResetConfirmPassword('');
+    setResetError('');
+    sessionStorage.removeItem('corpai_pending_reset');
+  };
+
+  const handleCompletePasswordReset = async (e) => {
+    e.preventDefault();
+    setResetError('');
+    const newPw = resetNewPassword.trim();
+    if (!newPw) {
+      setResetError('Vui lòng nhập mật khẩu mới.');
+      return;
+    }
+    if (newPw !== resetConfirmPassword.trim()) {
+      setResetError('Mật khẩu nhập lại không khớp.');
+      return;
+    }
+    if (!resetFlow?.requestId || !resetFlow?.resetToken) {
+      setResetError('Phiên đặt lại mật khẩu không hợp lệ.');
+      return;
+    }
+    setResetBusy(true);
+    try {
+      const response = await apiFetch(`${API_BASE_URL}/api/auth/complete-password-reset`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          request_id: resetFlow.requestId,
+          reset_token: resetFlow.resetToken,
+          new_password: newPw,
+        }),
+      });
+      const data = await response.json();
+      if (response.ok) {
+        setUserInfo(data.user);
+        setCurrentRole(data.user.role);
+        setIsLoggedIn(true);
+        localStorage.setItem('corpai_user', JSON.stringify(data.user));
+        setLoginPassword('');
+        setLoginError('');
+        setShowForgotPasswordBtn(false);
+        cancelPasswordResetFlow();
+      } else {
+        setResetError(data.detail || 'Không thể đổi mật khẩu.');
+      }
+    } catch {
+      setResetError(t.backendConnectError);
+    } finally {
+      setResetBusy(false);
+    }
+  };
+
+  const fetchPasswordResets = async () => {
+    try {
+      const response = await apiFetch(`${API_BASE_URL}/api/admin/password-resets`);
+      if (response.ok) {
+        const data = await response.json();
+        setPasswordResetRequests(Array.isArray(data.requests) ? data.requests : []);
+      }
+    } catch (error) {
+      console.error('Lỗi tải yêu cầu đặt lại mật khẩu:', error);
+    }
+  };
+
+  const handlePasswordResetDecision = async (requestId, decision) => {
+    try {
+      const response = await apiFetch(`${API_BASE_URL}/api/admin/password-resets/${requestId}/decision`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ decision }),
+      });
+      if (response.ok) {
+        fetchPasswordResets();
+      } else {
+        const data = await response.json();
+        alert(data.detail || 'Không thể xử lý yêu cầu.');
+      }
+    } catch {
+      alert(t.backendConnectError);
     }
   };
 
@@ -1889,7 +2050,10 @@ export default function InternalChatbotApp() {
   useEffect(() => {
     if (isLoggedIn) {
       if (view === 'database') fetchDocuments();
-      if (view === 'users') fetchUserList();
+      if (view === 'users') {
+        fetchUserList();
+        fetchPasswordResets();
+      }
       if (view === 'meetings') {
         fetchMeetings();
         fetchContacts();
@@ -1897,6 +2061,55 @@ export default function InternalChatbotApp() {
       if (view === 'tasks') fetchTasks();
     }
   }, [view, currentRole, isLoggedIn]);
+
+  useEffect(() => {
+    if (isLoggedIn || !resetFlow || resetFlow.stage !== 'waiting') return undefined;
+
+    let cancelled = false;
+    const pollStatus = async () => {
+      try {
+        const params = new URLSearchParams({ secret: resetFlow.clientSecret || '' });
+        const response = await apiFetch(
+          `${API_BASE_URL}/api/auth/password-reset-status/${encodeURIComponent(resetFlow.requestId)}?${params.toString()}`
+        );
+        if (!response.ok || cancelled) return;
+        const data = await response.json();
+        if (cancelled) return;
+        if (data.status === 'approved' && data.reset_token) {
+          const updated = {
+            ...resetFlow,
+            stage: 'approved',
+            resetToken: data.reset_token,
+          };
+          setResetFlow(updated);
+          sessionStorage.setItem('corpai_pending_reset', JSON.stringify(updated));
+        } else if (data.status === 'rejected' || data.status === 'cancelled') {
+          const updated = {
+            ...resetFlow,
+            stage: 'rejected',
+            resetToken: null,
+          };
+          setResetFlow(updated);
+          sessionStorage.setItem('corpai_pending_reset', JSON.stringify(updated));
+        }
+      } catch {
+        // Ignore transient network errors while polling
+      }
+    };
+
+    pollStatus();
+    const timerId = window.setInterval(pollStatus, 3000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timerId);
+    };
+  }, [isLoggedIn, resetFlow]);
+
+  useEffect(() => {
+    if (!isLoggedIn || currentRole !== 'admin' || view !== 'users') return undefined;
+    const timerId = window.setInterval(fetchPasswordResets, 5000);
+    return () => window.clearInterval(timerId);
+  }, [isLoggedIn, currentRole, view]);
 
   useEffect(() => {
     if (!isLoggedIn) return undefined;
@@ -2684,11 +2897,137 @@ export default function InternalChatbotApp() {
             <p className="text-blue-100 text-xs mt-1">{t.subTitle}</p>
           </div>
 
+          {resetFlow?.stage === 'waiting' ? (
+            <div className="p-6 sm:p-8 space-y-4 text-center">
+              <div className="w-12 h-12 rounded-full bg-amber-50 border border-amber-200 text-amber-600 mx-auto flex items-center justify-center">
+                <Clock className="w-6 h-6 animate-pulse" />
+              </div>
+              <div>
+                <h2 className="text-base font-bold text-slate-800">Đang chờ Admin phê duyệt</h2>
+                <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">
+                  Yêu cầu đặt lại mật khẩu cho <span className="font-mono font-semibold text-slate-700">{resetFlow.userId}</span> ({resetFlow.userName}) đã được gửi tới Quản trị viên. Màn hình này sẽ tự động chuyển sang bước đổi mật khẩu khi Admin bấm <strong>Đồng ý</strong>.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={cancelPasswordResetFlow}
+                className="w-full py-2.5 px-4 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 text-sm font-medium transition-colors cursor-pointer"
+              >
+                Quay lại đăng nhập
+              </button>
+            </div>
+          ) : resetFlow?.stage === 'approved' ? (
+            <form onSubmit={handleCompletePasswordReset} className="p-6 sm:p-8 space-y-4">
+              <div className="bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs p-3 rounded-lg flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+                <span>Admin đã đồng ý! Hãy đặt mật khẩu mới cho <strong className="font-mono">{resetFlow.userId}</strong>.</span>
+              </div>
+
+              {resetError && (
+                <div role="alert" className="bg-rose-50 border border-rose-200 text-rose-700 text-xs p-3 rounded-lg flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 text-rose-500" />
+                  <span>{resetError}</span>
+                </div>
+              )}
+
+              <div>
+                <label htmlFor="reset-new-password" className="block text-xs font-medium text-slate-700 mb-1.5">Mật khẩu mới</label>
+                <div className="relative">
+                  <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    id="reset-new-password"
+                    type="password"
+                    value={resetNewPassword}
+                    onChange={(e) => setResetNewPassword(e.target.value)}
+                    placeholder="Nhập mật khẩu mới"
+                    className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-[#1456F0]/25 focus:border-[#1456F0] transition-colors"
+                    autoFocus
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="reset-confirm-password" className="block text-xs font-medium text-slate-700 mb-1.5">Nhập lại mật khẩu mới</label>
+                <div className="relative">
+                  <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    id="reset-confirm-password"
+                    type="password"
+                    value={resetConfirmPassword}
+                    onChange={(e) => setResetConfirmPassword(e.target.value)}
+                    placeholder="Xác nhận mật khẩu mới"
+                    className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-[#1456F0]/25 focus:border-[#1456F0] transition-colors"
+                  />
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={resetBusy}
+                className="w-full bg-[#1456F0] hover:bg-[#0F46C8] disabled:opacity-60 text-white font-semibold py-2.5 px-4 rounded-xl transition-colors text-sm flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <span>{resetBusy ? 'Đang cập nhật...' : 'Đổi mật khẩu & đăng nhập'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={cancelPasswordResetFlow}
+                className="w-full py-2 text-xs text-slate-500 hover:text-slate-700 cursor-pointer"
+              >
+                Hủy
+              </button>
+            </form>
+          ) : resetFlow?.stage === 'rejected' ? (
+            <div className="p-6 sm:p-8 space-y-4 text-center">
+              <div className="w-12 h-12 rounded-full bg-rose-50 border border-rose-200 text-rose-600 mx-auto flex items-center justify-center">
+                <XCircle className="w-6 h-6" />
+              </div>
+              <div>
+                <h2 className="text-base font-bold text-slate-800">Yêu cầu đã bị từ chối</h2>
+                <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">
+                  Admin chưa đồng ý đặt lại mật khẩu cho <span className="font-mono font-semibold text-slate-700">{resetFlow.userId}</span>. Vui lòng liên hệ trực tiếp Quản trị viên.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={cancelPasswordResetFlow}
+                className="w-full bg-[#1456F0] hover:bg-[#0F46C8] text-white font-semibold py-2.5 px-4 rounded-xl transition-colors text-sm cursor-pointer"
+              >
+                Quay lại đăng nhập
+              </button>
+            </div>
+          ) : (
           <form onSubmit={handleLoginSubmit} className="p-6 sm:p-8 space-y-4">
             {loginError && (
-              <div role="alert" className="bg-rose-50 border border-rose-200 text-rose-700 text-xs p-3 rounded-lg flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0 text-rose-500" />
-                <span>{loginError}</span>
+              <div className="space-y-2">
+                <div role="alert" className="bg-rose-50 border border-rose-200 text-rose-700 text-xs p-3 rounded-lg flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 text-rose-500" />
+                  <span>{loginError}</span>
+                </div>
+                {approvedResetInfo ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setResetFlow(approvedResetInfo);
+                      sessionStorage.setItem('corpai_pending_reset', JSON.stringify(approvedResetInfo));
+                      setApprovedResetInfo(null);
+                      setLoginError('');
+                    }}
+                    className="w-full py-2.5 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1.5"
+                  >
+                    <Key className="w-3.5 h-3.5" />
+                    <span>Đổi mật khẩu</span>
+                  </button>
+                ) : showForgotPasswordBtn && (
+                  <button
+                    type="button"
+                    disabled={resetBusy}
+                    onClick={handleRequestPasswordReset}
+                    className="w-full py-2 px-3 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 text-xs font-semibold transition-colors cursor-pointer"
+                  >
+                    {resetBusy ? 'Đang gửi yêu cầu...' : 'Quên mật khẩu? Gửi yêu cầu để Admin phê duyệt'}
+                  </button>
+                )}
               </div>
             )}
 
@@ -2734,6 +3073,7 @@ export default function InternalChatbotApp() {
               <span>{t.ssoFooter}</span>
             </div>
           </form>
+          )}
         </div>
       </div>
     );
@@ -3171,20 +3511,6 @@ export default function InternalChatbotApp() {
                 <span className="mx-1 text-slate-400">/</span>
                 <span>{accessibleDocuments.length}</span>
               </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
-              <span>{t.searchHint}</span>
-              {['*.pdf', 'file_?.docx', 'ext:xlsx', '-board'].map(example => (
-                <button
-                  key={example}
-                  type="button"
-                  onClick={() => setSearchQuery(example)}
-                  className="font-mono bg-slate-50 hover:bg-lark-50 hover:text-[#1456F0] hover:border-[#B9D0FB] text-slate-600 px-1.5 py-0.5 rounded border border-slate-200 transition-colors cursor-pointer"
-                >
-                  {example}
-                </button>
-              ))}
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5 pt-1">
@@ -4264,6 +4590,56 @@ export default function InternalChatbotApp() {
         </header>
 
         <div className="flex-1 overflow-auto p-3 sm:p-6 space-y-4 sm:space-y-6">
+          {passwordResetRequests.length > 0 && (
+            <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 sm:p-5 shadow-sm space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="font-semibold text-amber-900 flex items-center gap-2 text-sm sm:text-base">
+                  <Key className="w-5 h-5 text-amber-600 shrink-0" />
+                  <span>Yêu cầu đặt lại mật khẩu đang chờ duyệt ({passwordResetRequests.length})</span>
+                </h3>
+              </div>
+              <div className="space-y-2">
+                {passwordResetRequests.map((req) => (
+                  <div
+                    key={req.id}
+                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white border border-amber-200 rounded-lg px-4 py-3"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-mono font-semibold text-sm text-slate-800">{req.user_id}</span>
+                        <span className="text-sm text-slate-700">{req.user_name}</span>
+                        {req.role && (
+                          <span className="text-[11px] font-semibold uppercase px-2 py-0.5 rounded bg-slate-100 text-slate-600">
+                            {req.role}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        Đang chờ phê duyệt để nhân viên tự đổi mật khẩu mới
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handlePasswordResetDecision(req.id, 'approve')}
+                        className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors cursor-pointer"
+                      >
+                        Đồng ý
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handlePasswordResetDecision(req.id, 'reject')}
+                        className="px-3.5 py-1.5 rounded-lg bg-white hover:bg-rose-50 border border-rose-200 text-rose-600 text-xs font-semibold transition-colors cursor-pointer"
+                      >
+                        Từ chối
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
             <h3 className="font-semibold text-slate-800 mb-4 flex items-center gap-2">
               <UserPlus className="w-5 h-5 text-indigo-600" />
@@ -4430,9 +4806,23 @@ export default function InternalChatbotApp() {
                         {t.noMatchingUsers}
                       </td>
                     </tr>
-                  ) : filteredUsers.map((u) => (
-                    <tr key={u.user_id} className="hover:bg-slate-50/80 transition-colors">
-                      <td className="px-6 py-4 font-bold text-slate-800 font-mono whitespace-nowrap">{u.user_id}</td>
+                  ) : filteredUsers.map((u) => {
+                    const pendingReset = passwordResetRequests.find(
+                      (req) => req.user_id === u.user_id
+                    );
+                    return (
+                    <tr key={u.user_id} className={`transition-colors ${pendingReset ? 'bg-amber-50/70 hover:bg-amber-50' : 'hover:bg-slate-50/80'}`}>
+                      <td className="px-6 py-4 font-bold text-slate-800 font-mono whitespace-nowrap">
+                        <div className="flex items-center gap-2">
+                          <span>{u.user_id}</span>
+                          {pendingReset && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-100 text-amber-800 border border-amber-300">
+                              <Clock className="w-3 h-3" />
+                              Quên MK
+                            </span>
+                          )}
+                        </div>
+                      </td>
                       <td className="px-6 py-4 font-medium text-slate-700 whitespace-nowrap">{u.name}</td>
                       <td className="px-6 py-4 whitespace-nowrap">
                         {u.email ? (
@@ -4481,6 +4871,24 @@ export default function InternalChatbotApp() {
                       </td>
                       <td className="px-6 py-4 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-2">
+                          {pendingReset && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => handlePasswordResetDecision(pendingReset.id, 'approve')}
+                                className="text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 py-1.5 rounded-md transition-colors cursor-pointer"
+                              >
+                                Chấp nhận
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handlePasswordResetDecision(pendingReset.id, 'reject')}
+                                className="text-xs font-semibold bg-white hover:bg-rose-50 text-rose-600 px-2.5 py-1.5 rounded-md border border-rose-200 transition-colors cursor-pointer"
+                              >
+                                Không
+                              </button>
+                            </>
+                          )}
                           <button 
                             type="button"
                             onClick={() => { setSelectedUser({ ...u, email: u.email || '', position: u.position || '', password: '' }); setIsEditingUser(true); }}
@@ -4502,7 +4910,8 @@ export default function InternalChatbotApp() {
                         </div>
                       </td>
                     </tr>
-                  ))}
+                  );
+                  })}
                 </tbody>
               </table>
             </div>

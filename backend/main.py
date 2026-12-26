@@ -60,6 +60,7 @@ CONTACTS_FILE = os.path.join(DATA_DIR, "contacts.json")
 MEETINGS_FILE = os.path.join(DATA_DIR, "meetings.json")
 TASKS_FILE = os.path.join(DATA_DIR, "tasks.json")
 NOTIFICATIONS_FILE = os.path.join(DATA_DIR, "notifications.json")
+PASSWORD_RESETS_FILE = os.path.join(DATA_DIR, "password_resets.json")
 SESSION_SECRET_FILE = os.path.join(DATA_DIR, ".session_secret")
 SESSION_COOKIE_NAME = "corpai_session"
 SESSION_MAX_AGE_SECONDS = 12 * 60 * 60
@@ -445,7 +446,12 @@ async def authenticate_api_requests(request: Request, call_next):
         request.url.path == "/api/admin/brand-settings"
         and request.method == "GET"
     )
-    if is_login or is_logout or is_public_brand_settings:
+    is_public_password_reset = (
+        (request.url.path == "/api/auth/request-password-reset" and request.method == "POST")
+        or (request.url.path.startswith("/api/auth/password-reset-status/") and request.method == "GET")
+        or (request.url.path == "/api/auth/complete-password-reset" and request.method == "POST")
+    )
+    if is_login or is_logout or is_public_brand_settings or is_public_password_reset:
         return await call_next(request)
 
     user = get_session_user(request.cookies.get(SESSION_COOKIE_NAME))
@@ -688,7 +694,56 @@ async def login(request: LoginRequest, response: Response):
         )
 
     if not pwd_context.verify(request.password, user["password_hash"]):
+        reset_store = load_password_resets()
+        approved_req = next(
+            (
+                item for item in reversed(reset_store["requests"])
+                if item.get("user_id") == user_id
+                and item.get("status") == "approved"
+                and item.get("reset_token")
+            ),
+            None,
+        )
+        if approved_req:
+            return JSONResponse(
+                status_code=401,
+                content={
+                    "detail": "Mật khẩu không chính xác! Admin đã cho phép bạn đổi mật khẩu mới.",
+                    "can_reset_password": True,
+                    "reset_request_id": approved_req["id"],
+                    "reset_token": approved_req["reset_token"],
+                    "user_id": user_id,
+                    "user_name": user.get("name", user_id),
+                },
+            )
+        pending_req = next(
+            (
+                item for item in reversed(reset_store["requests"])
+                if item.get("user_id") == user_id
+                and item.get("status") == "pending"
+            ),
+            None,
+        )
+        if pending_req:
+            return JSONResponse(
+                status_code=401,
+                content={
+                    "detail": "Mật khẩu không chính xác! Yêu cầu đổi mật khẩu của bạn đang chờ Admin phê duyệt.",
+                    "reset_pending": True,
+                },
+            )
         raise HTTPException(status_code=401, detail="Mật khẩu không chính xác!")
+
+    reset_store = load_password_resets()
+    changed = False
+    for item in reset_store["requests"]:
+        if item.get("user_id") == user_id and item.get("status") in {"pending", "approved"}:
+            item["status"] = "cancelled"
+            item["reset_token"] = None
+            item["client_secret"] = None
+            changed = True
+    if changed:
+        save_password_resets(reset_store)
 
     response.set_cookie(
         key=SESSION_COOKIE_NAME,
@@ -2190,6 +2245,221 @@ def delete_read_notification(notification_id: str, http_request: Request):
         deleted_by.append(user["user_id"])
     save_json(NOTIFICATIONS_FILE, store)
     return {"status": "success"}
+
+
+# ---------------------------------------------------------
+# 10B. QUÊN MẬT KHẨU & PHÊ DUYỆT TỪ ADMIN
+# ---------------------------------------------------------
+class PasswordResetRequestBody(BaseModel):
+    user_id: str
+
+
+class PasswordResetCompleteBody(BaseModel):
+    request_id: str
+    reset_token: str
+    new_password: str
+
+
+class PasswordResetDecisionBody(BaseModel):
+    decision: Literal["approve", "reject"]
+
+
+def load_password_resets():
+    data = load_json(PASSWORD_RESETS_FILE, {"requests": []})
+    if not isinstance(data, dict) or not isinstance(data.get("requests"), list):
+        return {"requests": []}
+    return data
+
+
+def save_password_resets(data):
+    save_json(PASSWORD_RESETS_FILE, data)
+
+
+@app.post("/api/auth/request-password-reset")
+async def request_password_reset(payload: PasswordResetRequestBody):
+    users = load_users()
+    user_id = payload.user_id.strip().upper()
+    if not user_id:
+        raise HTTPException(status_code=400, detail="Vui lòng nhập mã nhân viên!")
+    if user_id not in users:
+        raise HTTPException(status_code=404, detail="Mã nhân viên không tồn tại trên hệ thống!")
+    user = users[user_id]
+    if not user.get("is_active", True):
+        raise HTTPException(
+            status_code=403,
+            detail="Tài khoản nhân viên này đã bị vô hiệu hóa! Vui lòng liên hệ Admin.",
+        )
+
+    store = load_password_resets()
+    for existing in store["requests"]:
+        if existing.get("user_id") == user_id and existing.get("status") == "pending":
+            existing["status"] = "cancelled"
+
+    req_id = uuid.uuid4().hex
+    client_secret = secrets.token_urlsafe(24)
+    new_req = {
+        "id": req_id,
+        "user_id": user_id,
+        "user_name": user.get("name", user_id),
+        "role": user.get("role", ""),
+        "status": "pending",
+        "client_secret": client_secret,
+        "reset_token": None,
+        "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "resolved_at": None,
+        "resolved_by": None,
+    }
+    store["requests"].append(new_req)
+    save_password_resets(store)
+
+    create_notification(
+        "employee",
+        f"Yêu cầu đặt lại mật khẩu: {user_id}",
+        f"{user.get('name', user_id)} đang chờ Admin phê duyệt đặt lại mật khẩu.",
+        "users",
+        recipient_roles=["admin"],
+        resource_id=req_id,
+    )
+
+    return {
+        "status": "pending",
+        "request_id": req_id,
+        "client_secret": client_secret,
+        "user_id": user_id,
+        "user_name": user.get("name", user_id),
+    }
+
+
+@app.get("/api/auth/password-reset-status/{request_id}")
+def get_password_reset_status(request_id: str, secret: str):
+    store = load_password_resets()
+    target = next((item for item in store["requests"] if item.get("id") == request_id), None)
+    if target is None:
+        raise HTTPException(status_code=404, detail="Không tìm thấy yêu cầu đặt lại mật khẩu!")
+    stored_secret = target.get("client_secret") or ""
+    if not stored_secret or not hmac.compare_digest(stored_secret, secret or ""):
+        raise HTTPException(status_code=403, detail="Mã xác thực yêu cầu không hợp lệ!")
+
+    result = {
+        "request_id": target["id"],
+        "user_id": target["user_id"],
+        "user_name": target.get("user_name", target["user_id"]),
+        "status": target["status"],
+    }
+    if target["status"] == "approved" and target.get("reset_token"):
+        result["reset_token"] = target["reset_token"]
+    return result
+
+
+@app.post("/api/auth/complete-password-reset")
+async def complete_password_reset(payload: PasswordResetCompleteBody, response: Response):
+    new_password = payload.new_password.strip()
+    if not new_password:
+        raise HTTPException(status_code=400, detail="Vui lòng nhập mật khẩu mới!")
+
+    store = load_password_resets()
+    target = next((item for item in store["requests"] if item.get("id") == payload.request_id), None)
+    if target is None:
+        raise HTTPException(status_code=404, detail="Không tìm thấy yêu cầu đặt lại mật khẩu!")
+    if target.get("status") != "approved":
+        raise HTTPException(status_code=409, detail="Yêu cầu chưa được Admin phê duyệt hoặc đã hết hạn!")
+
+    stored_token = target.get("reset_token") or ""
+    if not stored_token or not hmac.compare_digest(stored_token, payload.reset_token or ""):
+        raise HTTPException(status_code=403, detail="Token đặt lại mật khẩu không hợp lệ!")
+
+    users = load_users()
+    uid = target["user_id"]
+    if uid not in users:
+        raise HTTPException(status_code=404, detail="Tài khoản không còn tồn tại!")
+    if not users[uid].get("is_active", True):
+        raise HTTPException(status_code=403, detail="Tài khoản đã bị vô hiệu hóa!")
+
+    users[uid]["password_hash"] = pwd_context.hash(new_password)
+    users[uid]["password_plain"] = new_password
+    save_users(users)
+
+    target["status"] = "completed"
+    target["reset_token"] = None
+    target["client_secret"] = None
+    target["completed_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    save_password_resets(store)
+
+    response.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=create_session_token(uid),
+        max_age=SESSION_MAX_AGE_SECONDS,
+        httponly=True,
+        secure=os.getenv("CORPAI_COOKIE_SECURE", "false").lower() in {"1", "true", "yes"},
+        samesite=os.getenv("CORPAI_COOKIE_SAMESITE", "lax").lower(),
+        path="/api",
+    )
+    return {
+        "status": "success",
+        "user": {
+            "user_id": uid,
+            "name": users[uid]["name"],
+            "role": users[uid]["role"],
+        },
+    }
+
+
+@app.get("/api/admin/password-resets")
+def list_password_resets(http_request: Request):
+    require_admin(http_request)
+    store = load_password_resets()
+    pending = [
+        {
+            "id": item["id"],
+            "user_id": item["user_id"],
+            "user_name": item.get("user_name", item["user_id"]),
+            "role": item.get("role", ""),
+            "status": item["status"],
+            "created_at": item.get("created_at"),
+        }
+        for item in reversed(store["requests"])
+        if item.get("status") == "pending"
+    ]
+    return {"requests": pending}
+
+
+@app.post("/api/admin/password-resets/{request_id}/decision")
+async def decide_password_reset(
+    request_id: str,
+    payload: PasswordResetDecisionBody,
+    http_request: Request,
+):
+    admin = require_admin(http_request)
+    store = load_password_resets()
+    target = next((item for item in store["requests"] if item.get("id") == request_id), None)
+    if target is None:
+        raise HTTPException(status_code=404, detail="Không tìm thấy yêu cầu đặt lại mật khẩu!")
+    if target.get("status") != "pending":
+        raise HTTPException(status_code=409, detail="Yêu cầu này đã được xử lý!")
+
+    now_iso = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    if payload.decision == "approve":
+        target["status"] = "approved"
+        target["reset_token"] = secrets.token_urlsafe(32)
+    else:
+        target["status"] = "rejected"
+        target["reset_token"] = None
+    target["resolved_at"] = now_iso
+    target["resolved_by"] = admin["user_id"]
+    save_password_resets(store)
+
+    return {
+        "status": "success",
+        "request": {
+            "id": target["id"],
+            "user_id": target["user_id"],
+            "user_name": target.get("user_name", target["user_id"]),
+            "status": target["status"],
+            "resolved_at": now_iso,
+        },
+    }
+
+
 # ---------------------------------------------------------
 # 11. CHẠY SERVER UVICORN
 # ---------------------------------------------------------
